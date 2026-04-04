@@ -28,7 +28,6 @@ public partial class MainWindow : Window
         "        th, td { border: 1px solid #ccc; padding: 8px; }\n" +
         "        th { background-color: #f4f4f4; }\n" +
         "    </style>\n" +
-        "    <script src='[MERMAID_SCRIPT_PATH]'></script>\n" +
         "</head>\n" +
         "<body>\n" +
         "    [CONTENT_HERE]\n" +
@@ -45,8 +44,16 @@ public partial class MainWindow : Window
         "                }\n" +
         "            });\n" +
         "            if (window.mermaid) {\n" +
-        "                mermaid.initialize({ startOnLoad: false, securityLevel: 'strict' });\n" +
-        "                mermaid.run({ querySelector: '.mermaid' });\n" +
+        "                var nodes = document.querySelectorAll('.mermaid');\n" +
+        "                if (typeof mermaid.run === 'function') {\n" +
+        "                    mermaid.initialize({ startOnLoad: false, securityLevel: 'strict' });\n" +
+        "                    mermaid.run({ nodes: nodes });\n" +
+        "                } else if (typeof mermaid.init === 'function') {\n" +
+        "                    if (typeof mermaid.initialize === 'function') {\n" +
+        "                        mermaid.initialize({ startOnLoad: false, securityLevel: 'strict' });\n" +
+        "                    }\n" +
+        "                    mermaid.init(undefined, nodes);\n" +
+        "                }\n" +
         "            }\n" +
         "        })();\n" +
         "    </script>\n" +
@@ -56,7 +63,6 @@ public partial class MainWindow : Window
     private readonly MarkdownPipeline markdownPipeline = new MarkdownPipelineBuilder().UseAdvancedExtensions().Build();
     private FileSystemWatcher? fileWatcher;
     private string? currentMarkdownFilePath;
-    private string? mermaidScriptUri;
     private string currentBaseHref = "about:blank";
 
     public MainWindow()
@@ -73,7 +79,8 @@ public partial class MainWindow : Window
         webView.CoreWebView2.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
         webView.CoreWebView2.WebResourceRequested += WebView_WebResourceRequested;
 
-        mermaidScriptUri = EnsureMermaidScriptFileUri();
+        var mermaidScriptCode = LoadMermaidScriptFromResource();
+        await webView.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(mermaidScriptCode);
 
         RenderMarkdown("# Markdown/Mermaid Viewer\n\n- .md ファイルをドラッグ＆ドロップ\n- または メニュー > ファイル > 開く\n\nMermaid と PDF 出力はオフラインで利用できます。");
     }
@@ -84,8 +91,7 @@ public partial class MainWindow : Window
 
         string fullHtml = htmlTemplate
             .Replace("[CONTENT_HERE]", bodyHtml)
-            .Replace("[BASE_HREF]", currentBaseHref)
-            .Replace("[MERMAID_SCRIPT_PATH]", mermaidScriptUri ?? string.Empty);
+            .Replace("[BASE_HREF]", currentBaseHref);
 
         webView.NavigateToString(fullHtml);
     }
@@ -201,7 +207,7 @@ public partial class MainWindow : Window
         }
     }
 
-    private static string EnsureMermaidScriptFileUri()
+    private static string LoadMermaidScriptFromResource()
     {
         var assembly = typeof(MainWindow).Assembly;
         const string resourceName = "MarkdownViewer.Assets.mermaid.min.js";
@@ -212,16 +218,8 @@ public partial class MainWindow : Window
             throw new InvalidOperationException($"埋め込みリソースが見つかりません: {resourceName}");
         }
 
-        var targetDirectory = Path.Combine(Path.GetTempPath(), "MarkdownViewer");
-        Directory.CreateDirectory(targetDirectory);
-
-        var targetPath = Path.Combine(targetDirectory, "mermaid.min.js");
-        using (var fileStream = File.Create(targetPath))
-        {
-            stream.CopyTo(fileStream);
-        }
-
-        return new Uri(targetPath).AbsoluteUri;
+        using var reader = new StreamReader(stream, Encoding.UTF8);
+        return reader.ReadToEnd();
     }
 
     private void OpenFileMenuItem_Click(object sender, RoutedEventArgs e)
