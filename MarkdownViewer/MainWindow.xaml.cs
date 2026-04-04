@@ -34,7 +34,7 @@ public partial class MainWindow : Window
         "    [CONTENT_HERE]\n" +
         "    <script>\n" +
         "        (function() {\n" +
-        "            var blocks = document.querySelectorAll('code.language-mermaid');\n" +
+        "            var blocks = document.querySelectorAll('code.language-mermaid, code.lang-mermaid');\n" +
         "            blocks.forEach(function(block) {\n" +
         "                var div = document.createElement('div');\n" +
         "                div.className = 'mermaid';\n" +
@@ -45,7 +45,8 @@ public partial class MainWindow : Window
         "                }\n" +
         "            });\n" +
         "            if (window.mermaid) {\n" +
-        "                mermaid.initialize({ startOnLoad: true, securityLevel: 'strict' });\n" +
+        "                mermaid.initialize({ startOnLoad: false, securityLevel: 'strict' });\n" +
+        "                mermaid.run({ querySelector: '.mermaid' });\n" +
         "            }\n" +
         "        })();\n" +
         "    </script>\n" +
