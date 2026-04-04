@@ -5,8 +5,28 @@
         xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
         xmlns:wv2="clr-namespace:Microsoft.Web.WebView2.Wpf;assembly=Microsoft.Web.WebView2.Wpf"
         mc:Ignorable="d"
-        Title="Markdown/Mermaid Viewer" Height="600" Width="800">
+        Title="Markdown/Mermaid Viewer" Height="700" Width="1000"
+        AllowDrop="True"
+        Drop="Window_Drop"
+        DragOver="Window_DragOver">
     <Grid>
-        <wv2:WebView2 x:Name="webView" />
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <Menu Grid.Row="0">
+            <MenuItem Header="ファイル">
+                <MenuItem Header="開く..." Click="OpenFileMenuItem_Click" />
+                <MenuItem Header="PDF保存..." Click="SavePdfMenuItem_Click" />
+                <Separator />
+                <MenuItem Header="終了" Click="ExitMenuItem_Click" />
+            </MenuItem>
+            <MenuItem Header="表示">
+                <MenuItem Header="再読み込み" Click="ReloadMenuItem_Click" />
+            </MenuItem>
+        </Menu>
+
+        <wv2:WebView2 Grid.Row="1" x:Name="webView" />
     </Grid>
 </Window>
