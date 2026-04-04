@@ -1,0 +1,27 @@
+# Build artifacts
+[Bb]in/
+[Oo]bj/
+
+# User-specific files
+*.user
+*.rsuser
+*.suo
+*.userosscache
+*.sln.docstates
+
+# IDE folders
+.vs/
+.vscode/
+
+# NuGet
+*.nupkg
+*.snupkg
+packages/
+
+# Logs and caches
+*.log
+*.cache
+
+# WebView2 runtime/user data created at runtime
+*.WebView2/
+EBWebView/
