@@ -1,0 +1,4 @@
+# tools/mdview.cs の raw string テンプレートが生成 HTML のバイト数を決める。
+# core.autocrlf=true でも LF に固定しないと、clone 先で HTML が 48 B 増え README の実測値が再現しない。
+tools/mdview.cs text eol=lf
+.gitattributes text eol=lf
