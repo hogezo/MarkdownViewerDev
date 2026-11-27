@@ -7,6 +7,10 @@
         mc:Ignorable="d"
         Title="Markdown/Mermaid Viewer" Height="700" Width="1000"
         AllowDrop="True"
+        PreviewDragEnter="Window_DragOver"
+        PreviewDrop="Window_Drop"
+        PreviewDragOver="Window_DragOver"
+        DragEnter="Window_DragOver"
         Drop="Window_Drop"
         DragOver="Window_DragOver">
     <Grid>
@@ -27,6 +31,8 @@
             </MenuItem>
         </Menu>
 
-        <wv2:WebView2 Grid.Row="1" x:Name="webView" />
+        <wv2:WebView2 Grid.Row="1"
+                      x:Name="webView"
+                      AllowDrop="False" />
     </Grid>
 </Window>

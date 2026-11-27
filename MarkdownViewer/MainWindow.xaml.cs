@@ -73,6 +73,7 @@ public partial class MainWindow : Window
 
     private async void InitializeAsync()
     {
+        webView.AllowExternalDrop = false;
         await webView.EnsureCoreWebView2Async(null);
 
         webView.NavigationStarting += WebView_NavigationStarting;
@@ -99,12 +100,20 @@ public partial class MainWindow : Window
     private void LoadMarkdownFile(string filePath)
     {
         string text = File.ReadAllText(filePath, Encoding.UTF8);
+        string markdownText = BuildMarkdownForPreview(filePath, text);
         var directoryPath = Path.GetDirectoryName(filePath) ?? AppContext.BaseDirectory;
         currentBaseHref = new Uri(directoryPath + Path.DirectorySeparatorChar).AbsoluteUri;
-        RenderMarkdown(text);
+        RenderMarkdown(markdownText);
         currentMarkdownFilePath = filePath;
         SetupHotReload(filePath);
         Title = $"Markdown/Mermaid Viewer - {Path.GetFileName(filePath)}";
+    }
+
+    private static string BuildMarkdownForPreview(string filePath, string rawText)
+    {
+        return IsMermaidFile(filePath)
+            ? "```mermaid\n" + rawText + "\n```"
+            : rawText;
     }
 
     private void SetupHotReload(string filePath)
@@ -181,8 +190,7 @@ public partial class MainWindow : Window
                 Uri uri = new Uri(e.Uri);
                 string filePath = uri.LocalPath;
 
-                if (Path.GetExtension(filePath).Equals(".md", StringComparison.OrdinalIgnoreCase) ||
-                    Path.GetExtension(filePath).Equals(".txt", StringComparison.OrdinalIgnoreCase))
+                if (IsSupportedInputFile(filePath))
                 {
                     Dispatcher.InvokeAsync(() => LoadMarkdownFile(filePath));
                 }
@@ -226,8 +234,8 @@ public partial class MainWindow : Window
     {
         var dialog = new OpenFileDialog
         {
-            Filter = "Markdown files (*.md;*.markdown;*.txt)|*.md;*.markdown;*.txt|All files (*.*)|*.*",
-            Title = "Markdown ファイルを開く"
+            Filter = "Supported files (*.md;*.markdown;*.txt;*.mmd;*.mermaid)|*.md;*.markdown;*.txt;*.mmd;*.mermaid|All files (*.*)|*.*",
+            Title = "ファイルを開く"
         };
 
         if (dialog.ShowDialog(this) == true)
@@ -304,13 +312,20 @@ public partial class MainWindow : Window
 
     private void Window_Drop(object sender, DragEventArgs e)
     {
+        e.Handled = true;
+
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop))
+        {
+            return;
+        }
+
         if (e.Data.GetData(DataFormats.FileDrop) is not string[] files || files.Length == 0)
         {
             return;
         }
 
         var file = files[0];
-        if (!IsMarkdownLikeFile(file))
+        if (!IsSupportedInputFile(file))
         {
             return;
         }
@@ -318,6 +333,7 @@ public partial class MainWindow : Window
         try
         {
             LoadMarkdownFile(file);
+            e.Effects = DragDropEffects.Copy;
         }
         catch (Exception ex)
         {
@@ -327,6 +343,11 @@ public partial class MainWindow : Window
 
     private static bool HasMarkdownFile(DragEventArgs e)
     {
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop))
+        {
+            return false;
+        }
+
         if (e.Data.GetData(DataFormats.FileDrop) is not string[] files)
         {
             return false;
@@ -334,7 +355,7 @@ public partial class MainWindow : Window
 
         foreach (var file in files)
         {
-            if (IsMarkdownLikeFile(file))
+            if (IsSupportedInputFile(file))
             {
                 return true;
             }
@@ -343,12 +364,20 @@ public partial class MainWindow : Window
         return false;
     }
 
-    private static bool IsMarkdownLikeFile(string filePath)
+    private static bool IsSupportedInputFile(string filePath)
     {
         var extension = Path.GetExtension(filePath);
         return extension.Equals(".md", StringComparison.OrdinalIgnoreCase)
             || extension.Equals(".markdown", StringComparison.OrdinalIgnoreCase)
-            || extension.Equals(".txt", StringComparison.OrdinalIgnoreCase);
+            || extension.Equals(".txt", StringComparison.OrdinalIgnoreCase)
+            || IsMermaidFile(filePath);
+    }
+
+    private static bool IsMermaidFile(string filePath)
+    {
+        var extension = Path.GetExtension(filePath);
+        return extension.Equals(".mmd", StringComparison.OrdinalIgnoreCase)
+            || extension.Equals(".mermaid", StringComparison.OrdinalIgnoreCase);
     }
 
     protected override void OnClosed(EventArgs e)
