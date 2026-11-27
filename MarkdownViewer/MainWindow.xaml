@@ -17,6 +17,7 @@
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
         <Menu Grid.Row="0">
@@ -32,7 +33,17 @@
         </Menu>
 
         <wv2:WebView2 Grid.Row="1"
-                      x:Name="webView"
-                      AllowDrop="False" />
+                      x:Name="webView" />
+
+        <!-- WebView2 は別プロセスのドロップターゲットを持つため、WPF が描画するこのバー上でドロップを受け取る -->
+        <Border Grid.Row="2"
+                Background="#F2F2F2"
+                BorderBrush="#D8D8D8"
+                BorderThickness="0,1,0,0"
+                Padding="8,5">
+            <TextBlock Text=".md / .markdown / .txt / .mmd / .mermaid をこのバーにドラッグ＆ドロップ（メニュー「ファイル &gt; 開く」でも開けます）"
+                       FontSize="11"
+                       Foreground="#666666" />
+        </Border>
     </Grid>
 </Window>

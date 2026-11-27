@@ -63,6 +63,21 @@ Markdig は既定で、Markdown 本文に書かれた生の HTML（`<script>`、
 - **`NavigateToString` は `NavigationStarting` に `data:text/html;charset=utf-8;base64,…`（`NavigationKind=NewDocument`）として見えます。** 素朴な許可リストだと自アプリの初期描画をキャンセルして空白画面になります（実測 `cancelled=True`、`title=""`）。そのため冒頭で `NewDocument` + `data:text/html` を除外しています。
 - **`javascript:` の遷移は `NavigationStarting` に現れません**（クリックしてもイベント件数が増えない）。対照では `liveJsLink=true` からクリックで文書が置換され `title` が `"probe-title"` → `""` になったので、**このイベントで `javascript:` は止められません**。実効手段は §5.6 の href 無効化です。
 
+### 5.8 ドロップの受け（降ろす場所で経路が 2 つに分かれる）
+2026-11-28 に OLE ドロップ注入ハーネス（別プロセスから `SendInput` で実マウス移動＋離鍵し、`DragDrop.DoDragDrop` を実ウィンドウ上で完結させる）で実測しました。
+
+| 降ろした場所 | 実際に通る経路 | 実測結果 |
+| --- | --- | --- |
+| WebView2 の描画領域（`Chrome_RenderWidgetHostHWND`） | `CoreWebView2.NewWindowRequested`（`uri=file:///…`、`IsUserInitiated=True`） | `NavigationStarting` / `NavigationCompleted` は **0 件**。`effects=Copy` |
+| WPF が描画する領域（下のドロップバー） | `Window_DragOver` → `Window_Drop` → `LoadMarkdownFile` | `effects=Copy`、タイトルが `Markdown/Mermaid Viewer - <file name>` |
+
+- **WebView2 領域へのドロップは「別ウィンドウ要求」になります。** ハンドラを付けないと要求は握り潰され、何も起きませんでした（タイトル変化なし、その pid の可視トップレベルウィンドウは 1 枚のみ、スクリーンショットは Welcome 画面のまま）。`WebView_NewWindowRequested` で `e.Handled = true` にしてから `file:` を `LoadMarkdownFile` へ渡すため、メニューで開いた時と同じ装飾表示になります。
+- **ナビゲーション経路の復旧処理は不要なので削除しました。** `NavigationStarting` が `file:` を `Cancel` + `LoadMarkdownFile` しているため、`NavigationCompleted` の `Source` を見て読み直す経路は発火しません（実測 0 件）。
+- **Chromium に `file:` の `.md` を通すとプレーンテキストビューで描画します**（`CoreWebView2.Navigate("file:///…md")` の対照で `NavigationCompleted success=True`、`Source=file:///…md`）。上の 2 手（`NavigationStarting` の Cancel と `NewWindowRequested` の Handled）は、このテキストビューが現れるのを同時に止めています。
+- **WebView2 側だけでドロップを握る実装は取れません。** ドロップターゲットは `msedgewebview2.exe`（別プロセス）が登録しており、自プロセスからの `RevokeDragDrop` は `0x8001010E` を返します。
+- **`AllowExternalDrop = false` は禁止カーソルになるだけ**で、親ウィンドウの `DragOver` / `Drop` も呼ばれません（実測）。既定値 `true` のままにしてください。
+- WPF 側にドロップを受けさせるため、ウィンドウ下部に **ドロップバー**（`MainWindow.xaml` の 3 行目 Grid）を置いてあります。メニューバー同样に WPF が描画する領域です。
+
 
 ### 5.4 ホットリロード
 FileSystemWatcher で対象ファイル変更イベントを監視し、保存検知時に再読み込みを行います。
@@ -77,6 +92,7 @@ WebView2 の PrintToPdfAsync を利用し、MediaSize を Custom、PageWidth と
 - 例外処理はユーザーが原因を判断できるメッセージを出す
 - 文字コードは UTF-8 を前提に扱う
 - 本文の生 HTML とリンクの扱いは Markdown → HTML の生成側で決める。WebView2 の `NavigationStarting` では `javascript:` を検出できない（§5.7）
+- WebView2 領域へのドロップは `NewWindowRequested` で受ける。`NavigationStarting` / `NavigationCompleted` では受け取れない（§5.8）
 - 描画方針を変えるときは `MainWindow.xaml.cs` と `tools/mdview.cs` を同時に変える（片方だけ変えるとブラウザ出力との差分検査が無効になる）
 
 ## 7. よくある改修ポイント
@@ -107,7 +123,7 @@ PrintSettings の各プロパティを変更します。
 - 必要に応じて csproj の publish 設定で除外を検討してください。
 
 ## 10. 動作確認チェックリスト
-- .md ファイルをドラッグ＆ドロップして表示できる
+- .md ファイルをドラッグ＆ドロップして表示できる（表示領域とドロップバーの両方。§5.8）
 - メニューからファイルを開ける
 - mermaid コードブロックが図として表示される
 - 外部リンククリックで既定ブラウザが起動する

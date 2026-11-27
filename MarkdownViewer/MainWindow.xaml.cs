@@ -84,17 +84,40 @@ public partial class MainWindow : Window
 
     private async void InitializeAsync()
     {
-        webView.AllowExternalDrop = false;
+        // ドロップは WebView2 に受理させる（既定の true）。false にすると WebView2 の子ウィンドウが
+        // ドロップ不可を返すだけで、親ウィンドウの DragOver / Drop は呼ばれないまま禁止カーソルになる。
         await webView.EnsureCoreWebView2Async(null);
 
         webView.NavigationStarting += WebView_NavigationStarting;
+        webView.CoreWebView2.NewWindowRequested += WebView_NewWindowRequested;
         webView.CoreWebView2.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All);
         webView.CoreWebView2.WebResourceRequested += WebView_WebResourceRequested;
 
         var mermaidScriptCode = LoadMermaidScriptFromResource();
         await webView.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(mermaidScriptCode);
 
-        RenderMarkdown("# Markdown/Mermaid Viewer\n\n- .md ファイルをドラッグ＆ドロップ\n- または メニュー > ファイル > 開く\n\nMermaid と PDF 出力はオフラインで利用できます。");
+        RenderMarkdown(WelcomeMarkdown);
+    }
+
+    private const string WelcomeMarkdown =
+        "# Markdown/Mermaid Viewer\n\n- .md ファイルをドラッグ＆ドロップ\n- または メニュー > ファイル > 開く\n\nMermaid と PDF 出力はオフラインで利用できます。";
+
+    // WebView2 の描画領域へドロップすると、Chromium は別ウィンドウ要求として扱う（ナビゲーションは発火しない）。
+    // 要求を止めて今のビューに読み込み、メニューから開いた時と同じ装飾表示にする。
+    private void WebView_NewWindowRequested(object? sender, CoreWebView2NewWindowRequestedEventArgs e)
+    {
+        e.Handled = true;
+
+        if (!Uri.TryCreate(e.Uri, UriKind.Absolute, out var uri) || !uri.IsFile)
+        {
+            return;
+        }
+
+        string filePath = uri.LocalPath;
+        if (IsSupportedInputFile(filePath))
+        {
+            Dispatcher.InvokeAsync(() => LoadMarkdownFile(filePath));
+        }
     }
 
     private void RenderMarkdown(string markdownText)
