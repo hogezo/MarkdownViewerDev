@@ -1,11 +1,17 @@
 ﻿using System;
 using System.Diagnostics;
 using System.IO;
+using System.Linq;
 using System.Text;
 using System.Windows;
 using Microsoft.Win32;
 using Microsoft.Web.WebView2.Core;
 using Markdig;
+using Markdig.Renderers;
+using Markdig.Renderers.Html;
+using Markdig.Renderers.Html.Inlines;
+using Markdig.Syntax;
+using Markdig.Syntax.Inlines;
 
 namespace MarkdownViewer;
 
@@ -65,6 +71,11 @@ public partial class MainWindow : Window
     private string? currentMarkdownFilePath;
     private string currentBaseHref = "about:blank";
 
+    private static readonly string[] AllowedLinkSchemes = { "http", "https", "file", "mailto", "tel" };
+
+    // 初期文書と about:blank は通す。http/https と file: は別途処理済み。
+    private static readonly string[] AllowedNavigationSchemes = { "about", "mailto", "tel" };
+
     public MainWindow()
     {
         InitializeComponent();
@@ -88,13 +99,51 @@ public partial class MainWindow : Window
 
     private void RenderMarkdown(string markdownText)
     {
-        string bodyHtml = Markdown.ToHtml(markdownText, markdownPipeline);
+        string bodyHtml = RenderBodyHtml(markdownText);
 
         string fullHtml = htmlTemplate
             .Replace("[CONTENT_HERE]", bodyHtml)
             .Replace("[BASE_HREF]", currentBaseHref);
 
         webView.NavigateToString(fullHtml);
+    }
+
+    private string RenderBodyHtml(string markdownText)
+    {
+        var document = Markdown.Parse(markdownText, markdownPipeline);
+
+        using var writer = new StringWriter();
+        var renderer = new HtmlRenderer(writer) { LinkRewriter = SanitizeLink };
+        markdownPipeline.Setup(renderer);
+        EscapeRawHtml(renderer);
+        renderer.Render(document);
+        writer.Flush();
+
+        return writer.ToString();
+    }
+
+    private static void EscapeRawHtml(HtmlRenderer renderer)
+    {
+        for (var i = renderer.ObjectRenderers.Count - 1; i >= 0; i--)
+        {
+            if (renderer.ObjectRenderers[i] is HtmlBlockRenderer or HtmlInlineRenderer)
+            {
+                renderer.ObjectRenderers.RemoveAt(i);
+            }
+        }
+
+        renderer.ObjectRenderers.Add(new EscapedHtmlBlockRenderer());
+        renderer.ObjectRenderers.Add(new EscapedHtmlInlineRenderer());
+    }
+
+    private static string SanitizeLink(string url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.IsFile)
+        {
+            return url;
+        }
+
+        return AllowedLinkSchemes.Contains(uri.Scheme, StringComparer.OrdinalIgnoreCase) ? url : "#";
     }
 
     private void LoadMarkdownFile(string filePath)
@@ -160,6 +209,13 @@ public partial class MainWindow : Window
 
     private void WebView_NavigationStarting(object? sender, CoreWebView2NavigationStartingEventArgs e)
     {
+        // NavigateToString は data:text/html の NewDocument として届く。自前の初期文書を許可リストで巻き込まない。
+        if (e.NavigationKind == CoreWebView2NavigationKind.NewDocument &&
+            e.Uri.StartsWith("data:text/html", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
         if (e.Uri.StartsWith("http://", StringComparison.OrdinalIgnoreCase) ||
             e.Uri.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
         {
@@ -199,7 +255,19 @@ public partial class MainWindow : Window
             {
                 MessageBox.Show($"ファイルの読み込みに失敗しました:\n{ex.Message}", "エラー");
             }
+
+            return;
         }
+
+        if (!AllowedNavigationSchemes.Contains(GetScheme(e.Uri), StringComparer.OrdinalIgnoreCase))
+        {
+            e.Cancel = true;
+        }
+    }
+
+    private static string GetScheme(string uri)
+    {
+        return Uri.TryCreate(uri, UriKind.Absolute, out var parsed) ? parsed.Scheme : string.Empty;
     }
 
     private void WebView_WebResourceRequested(object? sender, CoreWebView2WebResourceRequestedEventArgs e)
@@ -385,4 +453,17 @@ public partial class MainWindow : Window
         fileWatcher?.Dispose();
         base.OnClosed(e);
     }
+}
+
+// Markdig は既定で本文の生 HTML をそのまま HTML へ流し込むため、ブロック・インラインともに「文字列」として描画する。
+internal sealed class EscapedHtmlBlockRenderer : HtmlObjectRenderer<HtmlBlock>
+{
+    protected override void Write(HtmlRenderer renderer, HtmlBlock block)
+        => renderer.WriteEscape(block.Lines.ToString());
+}
+
+internal sealed class EscapedHtmlInlineRenderer : HtmlObjectRenderer<HtmlInline>
+{
+    protected override void Write(HtmlRenderer renderer, HtmlInline inline)
+        => renderer.WriteEscape(inline.Tag);
 }

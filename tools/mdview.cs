@@ -1,6 +1,11 @@
 #:package Markdig@1.1.2
 using System.Text;
 using Markdig;
+using Markdig.Renderers;
+using Markdig.Renderers.Html;
+using Markdig.Renderers.Html.Inlines;
+using Markdig.Syntax;
+using Markdig.Syntax.Inlines;
 
 string Template = """
     <!DOCTYPE html>
@@ -81,7 +86,37 @@ if (Path.GetExtension(mdPath).ToLowerInvariant() is ".mmd" or ".mermaid")
 }
 
 var pipeline = new MarkdownPipelineBuilder().UseAdvancedExtensions().Build();
-string body = Markdown.ToHtml(raw, pipeline);
+
+// MainWindow.xaml.cs の RenderBodyHtml と同じく、生 HTML は描画せず文字列として出し、リンクはスキームを絞る。
+string[] allowedLinkSchemes = { "http", "https", "file", "mailto", "tel" };
+
+string SanitizeLink(string url)
+{
+    if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || uri.IsFile)
+    {
+        return url;
+    }
+
+    return allowedLinkSchemes.Contains(uri.Scheme, StringComparer.OrdinalIgnoreCase) ? url : "#";
+}
+
+var bodyWriter = new StringWriter();
+var bodyRenderer = new HtmlRenderer(bodyWriter) { LinkRewriter = SanitizeLink };
+pipeline.Setup(bodyRenderer);
+
+for (int i = bodyRenderer.ObjectRenderers.Count - 1; i >= 0; i--)
+{
+    if (bodyRenderer.ObjectRenderers[i] is HtmlBlockRenderer or HtmlInlineRenderer)
+    {
+        bodyRenderer.ObjectRenderers.RemoveAt(i);
+    }
+}
+
+bodyRenderer.ObjectRenderers.Add(new EscapedHtmlBlockRenderer());
+bodyRenderer.ObjectRenderers.Add(new EscapedHtmlInlineRenderer());
+bodyRenderer.Render(Markdown.Parse(raw, pipeline));
+bodyWriter.Flush();
+string body = bodyWriter.ToString();
 
 string mermaidTag = inline
     ? "<script>" + File.ReadAllText(mermaidPath, Encoding.UTF8) + "</script>"
@@ -97,3 +132,17 @@ File.WriteAllText(outPath, html, new UTF8Encoding(false));
 Console.WriteLine($"out={outPath}");
 Console.WriteLine($"bytes={new FileInfo(outPath).Length} mode={(inline ? "inline" : "ref")} base={baseHref}");
 return 0;
+
+// Markdig は既定で本文の生 HTML をそのまま HTML へ流し込むため、ブロック・インラインともに「文字列」として描画する。
+sealed class EscapedHtmlBlockRenderer : HtmlObjectRenderer<HtmlBlock>
+{
+    protected override void Write(HtmlRenderer renderer, HtmlBlock block)
+        => renderer.WriteEscape(block.Lines.ToString());
+}
+
+sealed class EscapedHtmlInlineRenderer : HtmlObjectRenderer<HtmlInline>
+{
+    protected override void Write(HtmlRenderer renderer, HtmlInline inline)
+        => renderer.WriteEscape(inline.Tag);
+}
+

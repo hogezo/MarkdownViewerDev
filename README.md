@@ -8,7 +8,7 @@ Markdown / Mermaid ビューア。本体は **WPF + WebView2 のデスクトッ�
 | 本体 | `MarkdownViewer/`（`net10.0-windows` / `UseWPF` / WebView2 1.0.3856.49） |
 | Markdown エンジン | Markdig 1.1.2（`MarkdownPipelineBuilder().UseAdvancedExtensions()`） |
 | Mermaid | `MarkdownViewer/Assets/mermaid.min.js`（3,338,725 B・UMD・KaTeX 0.16.11 同梱・CDN 不要） |
-| ブラウザ用変換ツール | `tools/mdview.cs`（3,928 B） |
+| ブラウザ用変換ツール | `tools/mdview.cs`（5,669 B） |
 | 検証環境 | .NET SDK 10.0.201 / Google Chrome 157.0.8103.51 |
 
 ---
@@ -83,6 +83,7 @@ headless Chrome（`--headless=new --virtual-time-budget=25000`）で `file://` �
 | ○ 本文の相対画像・相対リンク | `<base href>` を .md のフォルダに向けているので、**`file://` で開く限り**解決される |
 | ○ A4 の PDF | 用紙寸法は WPF 版と一致 |
 | ○ `.mmd` / `.mermaid` | WPF 版 `BuildMarkdownForPreview` と同じくフェンス化して変換 |
+| ○ 本文に書かれた生の HTML | `<script>`・`<img onerror>`・`<iframe>` は描画せず**文字列として表示**。`javascript:` / `data:` のリンク（画像 `src` を含む）は `href="#"` へ無効化する。`http/https/file/mailto` と相対・断片リンクはそのまま（2026-11-28 実測） |
 | ✗ ホットリロード | `FileSystemWatcher` は WPF 版のみ。ブラウザ側は再変換するか `F5` |
 | ✗ http 配信 | `<base href='file:///…'>` の HTML を http サーバー経由で開くと相対画像が読めない（実測 `naturalWidth=0`、対照群の http base は 7）。`doc/viewer-browser-port-study.md` §5.4 |
 | ✗ 単一ファイル版の別マシン持ち出し | 相対画像がある場合、`<base>` が元の絶対パスを指すため画像だけ表示されない |
@@ -96,8 +97,8 @@ headless Chrome（`--headless=new --virtual-time-budget=25000`）で `file://` �
 
 | `tools/mdview.cs` | ソース | 参照モード | `--inline` |
 |---|---|---|---|
-| LF（コミット時の状態） | 3,928 B / CR 0 | 4,323 B | 3,342,971 B |
-| CRLF に変換 | 4,027 B / CR 99 | 4,371 B | 3,343,019 B |
+| LF（コミット時の状態） | 5,669 B / CR 0 | 4,323 B | 3,342,971 B |
+| CRLF に変換 | 5,817 B / CR 148 | 4,371 B | 3,343,019 B |
 
 テンプレ 48 行ぶん **HTML が 48 B 増える**。このリポジトリは `core.autocrlf=true` で `.gitattributes` を置いていなかったため、そのままだと clone 先が CRLF になり上の実測値が再現しない。`.gitattributes` で固定した:
 
@@ -109,7 +110,7 @@ tools/mdview.cs text eol=lf
 （2 行目は `.gitattributes` 自体が CRLF 化して警告が出るのを防ぐため）
 
 - `git check-attr text eol -- tools/mdview.cs` → `text: set` / `eol: lf`
-- クリーンチェックアウト（`git checkout-index -a -f --prefix=<temp>/`）で `tools/mdview.cs` は **CR=0・3,928 B・sha256 `6de05baf2f6848d94df727f3c4530ad5bf3a3578e3d20e9b13dbdd731f753c99`** が作業コピーと一致
+- クリーンチェックアウト（`git checkout-index -a -f --prefix=<temp>/`）で `tools/mdview.cs` は **CR=0・5,669 B・sha256 `871f2cd38e6920da196a18a9c95a3b07049fba1493fa271b8e80fa15da7f283f`** が作業コピーと一致
 - negative control（規則の対象外）は CRLF 化を確認: `.gitignore` CR=27 / `doc/viewer-development-guide.md` CR=108
 
 ---
@@ -153,3 +154,36 @@ dotnet run --project MarkdownViewer -c Debug
 | 23:03:07〜23:03:21 | `tools\mdview.cs` で README 記載どおりのコマンド | 3,342,971 B・4,323 B・両モード `svg=1` `<path>` 10 |
 
 検証に使った一時ファイル（`%TEMP%\mdview\` ほか）は削除済みで、リポジトリには置いていない。
+
+---
+
+## 検証記録（生 HTML のエスケープとリンク制限、2026-11-28 JST）
+
+| 時刻 | 実施 | 実測 |
+|---|---|---|
+| 07:41 | `dotnet build MarkdownViewerDev.sln -c Debug`（変更前） | ビルド成功 / 警告 0 / エラー 0 / 経過 1.31 s |
+| 07:52 | `dotnet build`（変更後） | ビルド成功 / 警告 0 / エラー 0 / 経過 1.70 s |
+| 07:55 | 探针 .md を HEAD 版と修正版で変換（`git cat-file -p HEAD:tools/mdview.cs` を別ファイルで対照） | 2,783 B → 2,801 B |
+| 07:55 | 生タグ 5 種の出現数（before → after） | `<img src=x onerror` **1→0** / `<script>document.title` **1→0** / `<iframe` **1→0** / `<div onclick` **1→0** / `<b>inline</b>` **1→0** |
+| 07:55 | リンク・画像の href/src（before → after） | `href="javascript:` **1→0** / `href="data:` **1→0** / `href="#"` **0→2** / `src="#"` **0→1**（画像も無効化される） / `href="https://example.com/a"` 1→1 / `href="tiny.png"` 1→1 / `href="#section"` 1→1 / `href="mailto:a@example.com"` 1→1 / `src="tiny.png"` 1→1 |
+| 07:55 | エスケープ後の文字列として残る量（before → after） | `&lt;img` **0→1** / `&lt;script&gt;` **0→1** / `&lt;iframe` **0→1** / `&lt;div` **0→1** / `&lt;b&gt;` **0→1** |
+| 07:56 | 既存サンプルの回帰（`doc/sample-markdown-mermaid.md`） | 4,323 B / 3,342,971 B — **変更前と同一** |
+| 07:58 | headless Chrome で DOM（`--virtual-time-budget=25000`、`<script>` 本文を除外して計数） | `svg=1` / `<path>` 10 / `aria-roledescription="flowchart-v2"` 1 / `viewBox="-8 -8 452.390625 539.5625"` / `h2=4` / `table=1` / `language-csharp` 1 — 上段の実測値と一致 |
+| 07:58 | クリーンチェックアウト再現（`git checkout-index -a -f`） | 5,669 B / CR=0 / sha256 `871f2cd3…` が作業コピーと一致 |
+
+### WebView2 で実測した 3 点（設計の根拠）
+
+WebView2 のみのハーネス（一時的な検証用で、リポジトリには含めません）で測りました。再実行する場合は、WebView2 を使った WinExe プロジェクトで `NavigateToString` → `NavigationStarting` のログと `ExecuteScriptAsync` による DOM 検査を組み合わせます。
+
+| 実測 | 結果 |
+|---|---|
+| `NavigateToString` が `NavigationStarting` に出す URI | `data:text/html;charset=utf-8;base64,…` / `NavigationKind=NewDocument`（`NavigationCompleted` の `Source` は `about:blank`） |
+| 素朴な許可リスト（http/https/file/about）を適用した場合 | 上記が `cancelled=True` になり**自アプリの初期描画が消える**（`title=""`、本文テキスト検査が false）。そのため `NewDocument` かつ `data:text/html` をポリシーから除外している |
+| `javascript:` 遷移は `NavigationStarting` に現れるか | **現れない**（クリックで NavigationStarting の件数は増えない）。対照（未修正 HTML）では `liveJsLink=true` で、クリックすると文書が置換され `title` が `"probe-title"` → `""`。**ナビゲーション側では防げない**ため、レンダリング時に href 側を無効化する |
+| 修正後 HTML を同じポリシーで読んだ結果 | `ownDoc=True cancelled=False` / `scripts=2` / `liveJsLink=false` / 本文に `<script>` の文字列が残る / `href="#"` をクリックしても文書はそのまま |
+
+### この変更で未検証のまま残した点
+
+- WPF アプリ本体の GUI 操作（ドラッグ＆ドロップ、メニュー操作、PDF 保存、ホットリロード）は自動化していない。上記は HTML 生成と WebView2 の挙動まで。
+- Shift-JIS など UTF-8 以外で書かれた `.md` の表示。
+- 大きな `.md`（`NavigateToString` の上限に近づくサイズ）。

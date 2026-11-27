@@ -10,14 +10,16 @@
 
 ## 3. 現在の主要機能
 - Markdown レンダリング
-- Mermaid 図の描画（オフライン、埋め込みリソースから一時ファイルへ展開して読み込み）
+- Mermaid 図の描画（オフライン、埋め込みリソースから読み込み）
 - Markdown ファイルの読み込み
   - ドラッグ＆ドロップ
   - ファイルダイアログ
+  - `file:///` リンク
 - PDF 出力（A4）
 - ホットリロード（ファイル保存検知）
 - 外部リンククリック時の既定ブラウザ起動
 - WebView2 内の http/https リソース通信ブロック
+- 本文に書かれた生 HTML のエスケープ表示と、リンクのスキーム制限（§5.6）
 
 ## 4. 主要ファイル
 - MainWindow の UI 定義: MarkdownViewer/MainWindow.xaml
@@ -33,10 +35,34 @@ MainWindow.xaml は、メニューと WebView2 を持つシンプルな1画面�
 MainWindow.xaml.cs で Markdig により Markdown を HTML 化し、テンプレート HTML に差し込んで WebView2 に表示します。
 
 ### 5.3 Mermaid
-mermaid.min.js は埋め込みリソースとしてアセンブリ内に含め、起動時に一時フォルダへ展開したファイルを script src で読み込みます。CDN は使用しません。
+`mermaid.min.js` は埋め込みリソース（`MarkdownViewer.Assets.mermaid.min.js`）としてアセンブリ内に含めます。起動時に `LoadMermaidScriptFromResource()` で全文を取り出し、`CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync()` で**ドキュメント生成時に実行されるスクリプトとして登録**します。CDN は使いません。
+
+- 一時ファイルへの展開は行いません（旧方式の名残が §11.1 に残っていたため、2026-11-28 に実装へ合わせて更新）。
+- `AddScriptToExecuteOnDocumentCreatedAsync` の登録は環境単位で有効なので、`NavigateToString` のたびに 3,338,725 B のスクリプトが再実行されます。ホットリロードを多用する場合のコストは未測定です。
+- mermaid 本体の HTML 内での当たり方は `MainWindow.xaml.cs` の `htmlTemplate` 内のスクリプト（`code.language-mermaid` → `div.mermaid` 変換 → `mermaid.run`）が決めます。
 
 補足:
-- 以前の「スクリプト全文を HTML へ埋め込み」方式は NavigateToString のサイズ制限で起動直後に例外終了する場合があるため、現在は採用していません。
+- 「スクリプト全文を HTML へ埋め込み」方式は NavigateToString のサイズ制限で起動直後に例外終了する場合があるため、現在は採用していません。
+
+### 5.6 本文の生 HTML とリンクの扱い
+Markdig は既定で、Markdown 本文に書かれた生の HTML（`<script>`、`<img onerror>`、`<iframe>` など）を**そのまま出力 HTML へ流し込みます**。実測（HEAD 版で探针 .md を変換）: `<img src=x onerror` 1 件・`<script>document.title` 1 件・`<iframe` 1 件・`<div onclick` 1 件が素通り。
+
+そこで `RenderBodyHtml()` で次の 2 手をかけています。
+
+1. **生 HTML は描画せず文字列として出す**。`HtmlRenderer.ObjectRenderers` から `HtmlBlockRenderer` と `HtmlInlineRenderer` を除去し、`EscapedHtmlBlockRenderer` / `EscapedHtmlInlineRenderer`（`WriteEscape` を呼ぶだけ）を差し込みます。
+   - `HtmlRenderer.EnableHtmlEscape = true` を立てるだけの案は**差分ゼロでした**（探针 8 項目すべて変化なし）。このプロパティは生 HTML をエスケープしません。
+2. **リンクのスキーム制限**。`HtmlRenderer.LinkRewriter` に `SanitizeLink()` を渡します。`Uri.TryCreate(url, UriKind.Absolute)` が失敗するか `IsFile` ならそのまま（相対リンク・断片・Windows パスを通すため）。absolute になったら `AllowedLinkSchemes`（http/https/file/mailto/tel）に無ければ `#` へ書き換えます。画像 `src` も `LinkInline` 経由なので同じ経路で無効化されます。
+
+`tools/mdview.cs` にも同じ 2 手を入れてあります（ブラウザ出力との 1:1 対応がこのツールの目的なので、片方だけ変えると差分検査が壊れます）。
+
+### 5.7 ナビゲーション許可（WebView2 側）
+`WebView_NavigationStarting` は http/https を外部ブラウザへ逃がし、file: を自前で開いたあと、残りを `AllowedNavigationSchemes`（about/mailto/tel）で判定してそれ以外を `Cancel` します。
+
+実測しておくことが 2 つあります（2026-11-28、WebView2 ハーネス）。
+
+- **`NavigateToString` は `NavigationStarting` に `data:text/html;charset=utf-8;base64,…`（`NavigationKind=NewDocument`）として見えます。** 素朴な許可リストだと自アプリの初期描画をキャンセルして空白画面になります（実測 `cancelled=True`、`title=""`）。そのため冒頭で `NewDocument` + `data:text/html` を除外しています。
+- **`javascript:` の遷移は `NavigationStarting` に現れません**（クリックしてもイベント件数が増えない）。対照では `liveJsLink=true` からクリックで文書が置換され `title` が `"probe-title"` → `""` になったので、**このイベントで `javascript:` は止められません**。実効手段は §5.6 の href 無効化です。
+
 
 ### 5.4 ホットリロード
 FileSystemWatcher で対象ファイル変更イベントを監視し、保存検知時に再読み込みを行います。
@@ -50,6 +76,8 @@ WebView2 の PrintToPdfAsync を利用し、MediaSize を Custom、PageWidth と
 - 新規機能は既存メニュー構成へ統合し、1画面構成を維持する
 - 例外処理はユーザーが原因を判断できるメッセージを出す
 - 文字コードは UTF-8 を前提に扱う
+- 本文の生 HTML とリンクの扱いは Markdown → HTML の生成側で決める。WebView2 の `NavigationStarting` では `javascript:` を検出できない（§5.7）
+- 描画方針を変えるときは `MainWindow.xaml.cs` と `tools/mdview.cs` を同時に変える（片方だけ変えるとブラウザ出力との差分検査が無効になる）
 
 ## 7. よくある改修ポイント
 ### 7.1 Markdown スタイル変更
@@ -62,7 +90,7 @@ MainWindow.xaml.cs の mermaid.initialize 設定を調整します。
 PrintSettings の各プロパティを変更します。
 
 ### 7.4 対応拡張子の追加
-IsMarkdownLikeFile の判定を更新します。
+`IsSupportedInputFile` の判定を更新します。`.mmd` / `.mermaid` は `IsMermaidFile` に分離してあり、`LoadMarkdownFile` 内の `BuildMarkdownForPreview` で mermaid フェンスへ包んでいます。拡張子を足したら、`OpenFileMenuItem_Click` のダイアログフィルタ・`tools/mdview.cs` の拡張子判定・取扱説明書 §9 の一覧も同じにしてください（3 者の不一致がこの文書の旧記述で実際に起きました）。
 
 ## 8. ビルド手順
 プロジェクトルートで以下を実行します。
@@ -86,11 +114,17 @@ IsMarkdownLikeFile の判定を更新します。
 - ファイル上書き保存でプレビューが更新される
 - PDF 保存で A4 サイズの PDF が出力される
 - オフライン環境で表示機能が成立する
+- 本文に `<script>` を書いた .md を開くと、実行されず書いたとおりの文字列として表示される
+- `javascript:` / `data:` のリンクを押しても何も起きない（出力 HTML の `href` が `#` になっている）
+- 相対リンク（同じフォルダの画像など）と `mailto:` は従来どおり機能する
+
+HTML 生成までを自動化する場合は、`tools/mdview.cs` が同じテンプレートと変換を再現しているので、生成 HTML に対して検査を回せます。README の検証記録にある headless Chrome 検査（`svg=1`・`<path>` 10 本など）がそのまま使えます。
 
 ## 11. トラブルシュート
 ### 11.1 Mermaid が表示されない
-- 埋め込みリソース名が一致しているか確認
-- 一時フォルダへの書き込み権限があるか確認
+- 埋め込みリソース名（`MarkdownViewer.Assets.mermaid.min.js`）が一致しているか確認
+- `AddScriptToExecuteOnDocumentCreatedAsync` の登録が完了しているか確認（`EnsureCoreWebView2Async` の完了後に行っている）
+- `htmlTemplate` 内の `code.language-mermaid` → `div.mermaid` 変換と `mermaid.run` が走っているか確認
 - ビルド後の例外メッセージを確認
 
 ### 11.2 PDF が出力できない
