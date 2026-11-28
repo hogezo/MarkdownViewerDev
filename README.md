@@ -129,13 +129,11 @@ dotnet build MarkdownViewerDev.sln -c Debug
 dotnet run --project MarkdownViewer -c Debug
 ```
 
-ユーザーが使う実行 exe は **`release\MarkdownViewer.exe`**（単一ファイル・自己完結）。再生成は次のとおり。
+ユーザーが使う実行 exe は **`release\MarkdownViewer.exe`**（単一ファイル・自己完結）。git に載るのは **`release\MarkdownViewer-win-x64.zip`**（60,380,973 B / 57.6 MiB、解凍すると 144,690,482 B の exe が 1 個）。素の exe は GitHub の 1 ファイル 100 MiB 制限（138.0 MiB ある）を超えるため git 除外です。再生成は次のとおり。
 
 ```bat
 dotnet publish MarkdownViewer/MarkdownViewer.csproj -c Release -o release
 ```
-
-`release/` は .gitignore 済みで、exe を git には載せません。
 
 `.md` `.markdown` `.txt` `.mmd` `.mermaid` を、メニュー「ファイル > 開く」、ドラッグ＆ドロップ、`file:///` リンクで開ける。メニュー「ファイル > PDF 保存」は `SaveFileDialog` で選んだパスへ直接書き出す。
 

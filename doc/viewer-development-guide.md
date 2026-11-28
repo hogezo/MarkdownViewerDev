@@ -120,7 +120,11 @@ Release は csproj の条件付きプロパティで `RuntimeIdentifier=win-x64`
 
 ## 9. 単一 exe 配布手順
 1. dotnet publish MarkdownViewer/MarkdownViewer.csproj -c Release -o release
-2. **`release\MarkdownViewer.exe`** を配布する（1 ファイルで自己完結。`release/` は .gitignore 済みなので exe は git に載らない）
+2. `release\MarkdownViewer.exe` を zip にしてコミットする → **`release\MarkdownViewer-win-x64.zip`**
+   - exe 本体は 144,690,482 B（138.0 MiB）で **GitHub の 1 ファイル 100 MiB 制限を超える**ため git 除外。zip は 60,380,973 B（57.6 MiB、圧縮 6.7 s）で収まります
+   - `.gitignore` は `/release/*` で除外し `!/release/MarkdownViewer-win-x64.zip` だけ戻します（`/release/` とディレクトリ自体を除外すると、配下の再包含指定は効きません）
+   - `.gitattributes` の `*.zip binary` で、`core.autocrlf=true` でも改行変換されないようにします
+3. 受け取り側は zip を解凍して `MarkdownViewer.exe` を実行する（1 ファイルで自己完結）
 
 補足:
 - 実行時に必須でない .pdb や XML ドキュメントが出力される場合があります。
@@ -136,8 +140,10 @@ Release は csproj の条件付きプロパティで `RuntimeIdentifier=win-x64`
 | `dotnet build -c Release` | 成功 / 警告 0 / エラー 0 / 経過 5.73 s（09:06） |
 | `dotnet publish -c Release`（既定出力） | 成功 / `bin\Release\net10.0-windows\win-x64\publish\MarkdownViewer.exe` 144,690,482 B（09:06） |
 | `dotnet publish -c Release -o ...\publish-single` | 成功 / 144,690,482 B（09:09） |
-| `release\MarkdownViewer.exe`（現在の配布先） | 144,690,482 B（09:09 ビルド、09:17 配置）/ `git check-ignore -v` で `.gitignore:6:/release/` にマッチ |
-| 単一 exe の窓表示 | 起動から 1.0 s（4 回実測: 1.0 / 0.5 / 1.0 / 1.0 s） |
+| `release\MarkdownViewer.exe` | 144,690,482 B（09:09 ビルド、09:17 配置）/ `git check-ignore -v` で `.gitignore:7:/release/*` にマッチ（git 除外） |
+| `release\MarkdownViewer-win-x64.zip` | 60,380,973 B（09:26）/ `check-ignore` は `.gitignore:8:!/release/MarkdownViewer-win-x64.zip` にマッチ＝**追跡対象** / 圧縮 6.7 s |
+| zip からの復元 | `Expand-Archive` で 144,690,482 B がそのまま出て、窓表示 1.0 s・`effects=Copy`・タイトル変化（09:27） |
+| 単一 exe の窓表示 | 起動から 1.0 s（5 回実測: 1.0 / 0.5 / 1.0 / 1.0 / 1.0 s） |
 | 単一 exe へのドロップ | 表示領域・ドロップバーとも装飾表示。Mermaid は SVG 箱線図として描画（スクリーンショット確認）。`release\` 版でも `effects=Copy` → タイトル変化（09:17） |
 
 ## 10. 動作確認チェックリスト

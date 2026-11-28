@@ -11,8 +11,9 @@
 - オフライン環境で利用可能
 
 ## 3. 起動方法
-1. `release\MarkdownViewer.exe` をダブルクリックします（1 ファイルで自己完結しています）。
-2. ウィンドウが開いたら、表示操作を行います。
+1. `release\MarkdownViewer-win-x64.zip` を解凍します（`MarkdownViewer.exe` が 1 個入っています）。
+2. `MarkdownViewer.exe` をダブルクリックします（1 ファイルで自己完結しています）。
+3. ウィンドウが開いたら、表示操作を行います。
 
 ## 4. Markdown ファイルを開く方法
 ### 方法A: ドラッグ＆ドロップ

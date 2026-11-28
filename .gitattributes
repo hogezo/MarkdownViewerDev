@@ -2,3 +2,6 @@
 # core.autocrlf=true でも LF に固定しないと、clone 先で HTML が 48 B 増え README の実測値が再現しない。
 tools/mdview.cs text eol=lf
 .gitattributes text eol=lf
+
+# 配布 zip はバイナリ。core.autocrlf=true でも改行変換・diff をさせない。
+*.zip binary

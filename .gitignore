@@ -3,7 +3,9 @@
 [Oo]bj/
 
 # Distributable single-file exe (rebuilt by dotnet publish, ~138 MB)
-/release/
+# The zip is the versioned artifact; the raw exe exceeds GitHub's 100 MiB file limit.
+/release/*
+!/release/MarkdownViewer-win-x64.zip
 
 # User-specific files
 *.user
