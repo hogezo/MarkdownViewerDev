@@ -114,6 +114,10 @@ PrintSettings の各プロパティを変更します。
 1. dotnet restore
 2. dotnet build MarkdownViewerDev.sln
 
+Release は csproj の条件付きプロパティで `RuntimeIdentifier=win-x64` / `SelfContained=true` / `PublishSingleFile=true` / `IncludeNativeLibrariesForSelfExtract=true` になります。
+
+- `dotnet build MarkdownViewerDev.sln -c Release` は**単一ファイルになりません**（実測 2026-11-28: `bin\Release\net10.0-windows\win-x64\` に 252 ファイル / 136.5 MB、`MarkdownViewer.exe` は 162,304 B の apphost）。単一 exe は §9 の `dotnet publish` でのみ生成されます。
+
 ## 9. 単一 exe 配布手順
 1. dotnet publish MarkdownViewer/MarkdownViewer.csproj -c Release -o MarkdownViewer/bin/Release/publish-single
 2. 出力先の MarkdownViewer.exe を配布
@@ -121,6 +125,19 @@ PrintSettings の各プロパティを変更します。
 補足:
 - 実行時に必須でない .pdb や XML ドキュメントが出力される場合があります。
 - 必要に応じて csproj の publish 設定で除外を検討してください。
+- **配布前に exe の更新日時を確認してください。** 2026-11-28 時点で `publish-single\MarkdownViewer.exe` は 2026-04-05 00:06 のまま更新されておらず、そのまま配ると修正入りの Debug 版より古い binaries になります。
+- 実行時に `MarkdownViewer.exe.WebView2`（WebView2 のユーザーデータ）が **exe と同じフォルダに作られます**。書き込めない場所（Program Files 等）に置く場合は配置場所を変えるか、ユーザーデータフォルダを指定してください。
+- `SelfContained=true` なので .NET ランタイムは不要です。空のフォルダへ exe 1 個だけコピーして起動できることを実測しています（2026-11-28、窓が出るまで 1.0 s、ドロップ表示も動作）。**WebView2 Runtime は自己完結に含まれないため、配布先マシンに別途必要です（未検証・前提）**。
+
+### 9.1 実測（2026-11-28）
+
+| 項目 | 実測値 |
+| --- | --- |
+| `dotnet build -c Release` | 成功 / 警告 0 / エラー 0 / 経過 5.73 s（09:06） |
+| `dotnet publish -c Release`（既定出力） | 成功 / `bin\Release\net10.0-windows\win-x64\publish\MarkdownViewer.exe` 144,690,482 B（09:06） |
+| `dotnet publish -c Release -o ...\publish-single` | 成功 / 144,690,482 B（09:09） |
+| 単一 exe の窓表示 | 起動から 1.0 s（3 回実測: 1.0 / 0.5 / 1.0 s） |
+| 単一 exe へのドロップ | 表示領域・ドロップバーとも装飾表示。Mermaid は SVG 箱線図として描画（スクリーンショット確認） |
 
 ## 10. 動作確認チェックリスト
 - .md ファイルをドラッグ＆ドロップして表示できる（表示領域とドロップバーの両方。§5.8）
