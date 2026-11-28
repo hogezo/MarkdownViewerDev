@@ -125,7 +125,7 @@ Release は csproj の条件付きプロパティで `RuntimeIdentifier=win-x64`
 補足:
 - 実行時に必須でない .pdb や XML ドキュメントが出力される場合があります。
 - 必要に応じて csproj の publish 設定で除外を検討してください。
-- **配布前に exe の更新日時を確認してください。** 2026-11-28 時点の旧配布先 `MarkdownViewer\bin\Release\publish-single\MarkdownViewer.exe` は 2026-04-05 00:06 のまま更新されておらず、そのまま配ると修正入りの Debug 版より古い binaries になっていました。配布先を `release\` に一本化しています。
+- **配布前に exe の更新日時を確認してください。** 旧配布先 `MarkdownViewer\bin\Release\publish-single\` は 2026-04-05 00:06 の exe のまま更新されておらず、そのまま配ると修正入りの Debug 版より古い binaries になっていました。配布先を `release\` に一本化し、旧配布物（`publish-single\`、`package-min\`、`package-min-runtime\`、`MarkdownViewer-win-x64-*.zip` 2 本、計 590,330,212 B）は 2026-11-28 に削除済みです。
 - 実行時に `MarkdownViewer.exe.WebView2`（WebView2 のユーザーデータ）が **exe と同じフォルダに作られます**。書き込めない場所（Program Files 等）に置く場合は配置場所を変えるか、ユーザーデータフォルダを指定してください。
 - `SelfContained=true` なので .NET ランタイムは不要です。空のフォルダへ exe 1 個だけコピーして起動できることを実測しています（2026-11-28、窓が出るまで 1.0 s、ドロップ表示も動作）。**WebView2 Runtime は自己完結に含まれないため、配布先マシンに別途必要です（未検証・前提）**。
 
