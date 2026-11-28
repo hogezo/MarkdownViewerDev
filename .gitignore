@@ -25,3 +25,6 @@ packages/
 # WebView2 runtime/user data created at runtime
 *.WebView2/
 EBWebView/
+
+# Agent scratch (verification harnesses, build logs, worktrees)
+.qwen/
