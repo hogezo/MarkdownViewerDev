@@ -3,6 +3,9 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.Json;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using Microsoft.Win32;
 using Microsoft.Web.WebView2.Core;
@@ -70,6 +73,9 @@ public partial class MainWindow : Window
     private FileSystemWatcher? fileWatcher;
     private string? currentMarkdownFilePath;
     private string currentBaseHref = "about:blank";
+
+    // HTML 書き出しで相対画像の解決に使う。ファイルを開いていない間は null（埋め込みしない）。
+    private string? currentMarkdownDirectory;
 
     private static readonly string[] AllowedLinkSchemes = { "http", "https", "file", "mailto", "tel" };
 
@@ -175,6 +181,7 @@ public partial class MainWindow : Window
         string markdownText = BuildMarkdownForPreview(filePath, text);
         var directoryPath = Path.GetDirectoryName(filePath) ?? AppContext.BaseDirectory;
         currentBaseHref = new Uri(directoryPath + Path.DirectorySeparatorChar).AbsoluteUri;
+        currentMarkdownDirectory = directoryPath;
         RenderMarkdown(markdownText);
         currentMarkdownFilePath = filePath;
         SetupHotReload(filePath);
@@ -382,6 +389,98 @@ public partial class MainWindow : Window
         }
     }
 
+    private async void SaveHtmlMenuItem_Click(object sender, RoutedEventArgs e)
+    {
+        if (webView.CoreWebView2 is null)
+        {
+            return;
+        }
+
+        var dialog = new SaveFileDialog
+        {
+            Filter = "HTML files (*.html)|*.html",
+            Title = "HTML として保存",
+            FileName = string.IsNullOrWhiteSpace(currentMarkdownFilePath)
+                ? "document.html"
+                : Path.GetFileNameWithoutExtension(currentMarkdownFilePath) + ".html",
+            InitialDirectory = string.IsNullOrWhiteSpace(currentMarkdownFilePath)
+                ? null
+                : Path.GetDirectoryName(currentMarkdownFilePath)
+        };
+
+        if (dialog.ShowDialog(this) != true)
+        {
+            return;
+        }
+
+        try
+        {
+            HtmlExportResult result = await ExportCurrentDocumentAsync();
+            await File.WriteAllTextAsync(dialog.FileName, result.Html, new UTF8Encoding(false));
+
+            if (result.UnrenderedMermaidBlocks > 0)
+            {
+                MessageBox.Show(
+                    $"Mermaid 図 {result.UnrenderedMermaidBlocks} 件を描画済み SVG として埋め込めませんでした。ソースコードのまま保存しています。",
+                    "HTML 保存",
+                    MessageBoxButton.OK,
+                    MessageBoxImage.Warning);
+            }
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show($"HTML の保存に失敗しました:\n{ex.Message}", "エラー", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
+    }
+
+    /// <summary>表示中の DOM を自己完結 HTML にする。Mermaid は描画済み SVG として焼き込むため、
+    /// 書き出した HTML は mermaid.js なし・ネットワークなしで開ける。</summary>
+    private async Task<HtmlExportResult> ExportCurrentDocumentAsync()
+    {
+        CoreWebView2 core = webView.CoreWebView2
+            ?? throw new InvalidOperationException("WebView2 の初期化が完了していません。");
+
+        await WaitForMermaidRenderingAsync(core);
+
+        string json = await core.ExecuteScriptAsync(HtmlExporter.SerializeDomScript);
+        string dom = JsonSerializer.Deserialize<string>(json)
+            ?? throw new InvalidOperationException("表示中の文書を読み取れませんでした。");
+
+        return HtmlExporter.Finalize(dom, currentMarkdownDirectory);
+    }
+
+    private static readonly JsonSerializerOptions ProgressJsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true
+    };
+
+    // mermaid.run は非同期なので、描き終えるまで待つ。描画し損ねた図は待っても進まないため上限を設ける。
+    private static async Task WaitForMermaidRenderingAsync(CoreWebView2 core)
+    {
+        const int timeoutMilliseconds = 15000;
+        const int pollIntervalMilliseconds = 200;
+        var stopwatch = Stopwatch.StartNew();
+
+        while (true)
+        {
+            // ExecuteScriptAsync は戻り値を JSON の「文字列」として返すため、
+            // 一度 string にデシリアライズしてから中身の JSON をパースする。
+            string json = await core.ExecuteScriptAsync(HtmlExporter.MermaidProgressScript);
+            string progressJson = JsonSerializer.Deserialize<string>(json) ?? "{}";
+            MermaidProgress? progress = JsonSerializer.Deserialize<MermaidProgress>(progressJson, ProgressJsonOptions);
+
+            if (progress is null
+                || progress.Total == 0
+                || progress.Done >= progress.Total
+                || stopwatch.ElapsedMilliseconds >= timeoutMilliseconds)
+            {
+                return;
+            }
+
+            await Task.Delay(pollIntervalMilliseconds);
+        }
+    }
+
     private void ReloadMenuItem_Click(object sender, RoutedEventArgs e)
     {
         if (!string.IsNullOrWhiteSpace(currentMarkdownFilePath) && File.Exists(currentMarkdownFilePath))
@@ -477,6 +576,9 @@ public partial class MainWindow : Window
         base.OnClosed(e);
     }
 }
+
+/// <summary>MermaidProgressScript が返す { total, done } の形。</summary>
+internal sealed record MermaidProgress(int Total, int Done);
 
 // Markdig は既定で本文の生 HTML をそのまま HTML へ流し込むため、ブロック・インラインともに「文字列」として描画する。
 internal sealed class EscapedHtmlBlockRenderer : HtmlObjectRenderer<HtmlBlock>

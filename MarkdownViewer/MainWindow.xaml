@@ -24,6 +24,7 @@
             <MenuItem Header="ファイル">
                 <MenuItem Header="開く..." Click="OpenFileMenuItem_Click" />
                 <MenuItem Header="PDF保存..." Click="SavePdfMenuItem_Click" />
+                <MenuItem Header="HTML保存..." Click="SaveHtmlMenuItem_Click" />
                 <Separator />
                 <MenuItem Header="終了" Click="ExitMenuItem_Click" />
             </MenuItem>

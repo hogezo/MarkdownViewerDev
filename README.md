@@ -8,8 +8,9 @@ Markdown / Mermaid ビューア。本体は **WPF + WebView2 のデスクトッ�
 | 本体 | `MarkdownViewer/`（`net10.0-windows` / `UseWPF` / WebView2 1.0.3856.49） |
 | Markdown エンジン | Markdig 1.1.2（`MarkdownPipelineBuilder().UseAdvancedExtensions()`） |
 | Mermaid | `MarkdownViewer/Assets/mermaid.min.js`（3,338,725 B・UMD・KaTeX 0.16.11 同梱・CDN 不要） |
-| ブラウザ用変換ツール | `tools/mdview.cs`（5,669 B） |
-| 検証環境 | .NET SDK 10.0.201 / Google Chrome 157.0.8103.51 |
+| ブラウザ用変換ツール | `tools/mdview.cs`（18,910 B） |
+| HTML 書き出しロジック | `MarkdownViewer/HtmlExporter.cs`（9,861 B・`tools/mdview.cs` に同ロジックを複製） |
+| 検証環境 | .NET SDK 10.0.201 / Google Chrome 157.0.8103.51 / Microsoft Edge（`--standalone` の headless 描画） |
 
 ---
 
@@ -35,14 +36,27 @@ out=C:\work\MarkdownViewerDev\doc\sample-markdown-mermaid.html
 bytes=3342971 mode=inline base=file:///C:/work/MarkdownViewerDev/doc/
 ```
 
-### 2. 出力モード 2 種
+### 2. 出力モード 3 種
 
 | モード | 指定 | 実測サイズ | mermaid の置き場所 | 使いどころ |
 |---|---|---|---|---|
 | 参照（既定） | なし | 4,323 B | `<script src='file:///…/Assets/mermaid.min.js'>` | 手元で繰り返し見る。リポジトリを移動すると図が消える |
-| 単一ファイル | `--inline` | 3,342,971 B | HTML 内に埋め込み | 1 ファイルで配布する。本文が相対画像を参照している場合は画像のフォルダも必要 |
+| 単一ファイル | `--inline` | 3,342,971 B | HTML 内に埋め込み | 1 ファイルで配布する。mermaid.js 同梱ぶんの 3.3 MB を含む |
+| 自己完結（SVG 焼き込み） | `--standalone` | 15,130 B | 描画済み `<svg>` として焼き込み | 開くだけで図が出る。JS 不要・印刷可・mermaid.js を同梱しない |
+
+`--standalone` は headless の Edge / Chrome で一度描画してから DOM をシリアライズする。ブラウザは `Program Files` → `Program Files (x86)` → `%LOCALAPPDATA%` の順に `msedge.exe` → `chrome.exe` を探し、`--browser <path>` で明示できる。見つからない場合は終了コード 2 で終了する。
 
 `--out <file.html>` で出力先を指定できる（リポジトリ外に出したい場合）。HTML テンプレートは `MainWindow.xaml.cs` の `htmlTemplate`（CSS・`code.language-mermaid → div.mermaid` 変換・`mermaid.run`）を 1:1 で再現し、印刷用に行 `@page { size: A4; margin: 18mm 15mm; }` だけを追加している。
+
+```bat
+dotnet run "tools\mdview.cs" "doc\sample-markdown-mermaid.md" "MarkdownViewer\Assets\mermaid.min.js" --standalone --out "%TEMP%\sample-standalone.html"
+```
+
+```
+out=C:\Users\user\AppData\Local\Temp\mdview-test\sample-standalone.html
+bytes=15130 mode=standalone browser=msedge.exe
+svg=1 inlinedImages=0 missingImages=0 unrenderedMermaid=0
+```
 
 ---
 
@@ -75,6 +89,38 @@ headless Chrome（`--headless=new --virtual-time-budget=25000`）で `file://` �
 
 ---
 
+## HTML として保存する
+
+表示中の文書を**自己完結 HTML** として書き出す。経路は 2 つある。
+
+| 経路 | 操作 | Mermaid の SVG 取得 |
+|---|---|---|
+| アプリ | メニュー「ファイル > HTML保存...」 | 表示中の WebView2 の DOM から取る（描画済み SVG をそのまま焼き込む） |
+| CLI | `tools/mdview.cs --standalone` | headless の Edge / Chrome で `--dump-dom` |
+
+どちらも同じ `HtmlExporter` のロジック（`MarkdownViewer/HtmlExporter.cs`。`tools/mdview.cs` はファイルベースアプリなので同ロジックを複製してある。片方を変えたらもう片方も直すこと）で仕上げる。
+
+仕上がり:
+
+- `<script>` と `<base>` を**すべて除去**。開いたときに JS が走らず、ネットワークにも行かない
+- Mermaid は**描画済み `<svg>`** として焼き込む。`mermaid.js`（3.3 MB）を同梱しなくてよい
+- 相対画像は **base64 data URI** として埋め込む。見つからなかった画像と http/https の画像はそのまま残す
+- `<base href>` は**出さない**。保存した 1 ファイルだけをどこへ置いても開ける
+- 保存先の既定は、開いていた `.md` と同じフォルダの同名 `.html`（アプリの `SaveFileDialog` の既定値）
+
+Mermaid の図を描き損ねた場合は、保存後に警告ダイアログが出る（CLI は `unrenderedMermaid=N` と出力する）。ソースコードのまま保存しているので図は消えないが、図にはならない。
+
+実測（2026-12-06・相対画像 1 枚・存在しない画像 1 枚・外部画像 1 枚・Mermaid 図 1 個・生 HTML を混ぜた検査用フィクスチャ）:
+
+| 経路 | 出力 | Mermaid | 相対画像 | 未描画の図 |
+|---|---|---|---|---|
+| アプリ（WebView2 の DOM） | 12,829 B | `svg=1` / `<path>` 9 | 埋め込み 1 / 未検出 1 | 0 |
+| CLI `--standalone`（headless Edge） | 12,922 B | `svg=1` / `<path>` 9 | 埋め込み 1 / 未検出 1 | 0 |
+
+差の内訳は実測で、`<style>` 部分 +57 字（CLI テンプレートにある `@page { size: A4; margin: 18mm 15mm; }` の 1 行ぶん。アプリ側の `htmlTemplate` にはこの行がない）、`<body>` 部分 +21 字。`<svg>` 部分は両経路とも 10,913 字で一致した。検査項目（後述の 12 項目）は両経路とも 12/12 通過した。
+
+---
+
 ## できること / できないこと（実測にもとづく）
 
 | | |
@@ -84,10 +130,12 @@ headless Chrome（`--headless=new --virtual-time-budget=25000`）で `file://` �
 | ○ A4 の PDF | 用紙寸法は WPF 版と一致 |
 | ○ `.mmd` / `.mermaid` | WPF 版 `BuildMarkdownForPreview` と同じくフェンス化して変換 |
 | ○ 本文に書かれた生の HTML | `<script>`・`<img onerror>`・`<iframe>` は描画せず**文字列として表示**。`javascript:` / `data:` のリンク（画像 `src` を含む）は `href="#"` へ無効化する。`http/https/file/mailto` と相対・断片リンクはそのまま（2026-11-28 実測） |
+| ○ HTML として保存（自己完結） | アプリの「HTML保存...」と CLI の `--standalone`。Mermaid は描画済み `<svg>`、相対画像は base64、`<script>` / `<base>` は除去済み（2026-12-06 実測・12 項目検査 12/12） |
 | ✗ ホットリロード | `FileSystemWatcher` は WPF 版のみ。ブラウザ側は再変換するか `F5` |
 | ✗ http 配信 | `<base href='file:///…'>` の HTML を http サーバー経由で開くと相対画像が読めない（実測 `naturalWidth=0`、対照群の http base は 7）。`doc/viewer-browser-port-study.md` §5.4 |
-| ✗ 単一ファイル版の別マシン持ち出し | 相対画像がある場合、`<base>` が元の絶対パスを指すため画像だけ表示されない |
+| ✗ 単一ファイル版の別マシン持ち出し | 相対画像がある場合、`<base>` が元の絶対パスを指すため画像だけ表示されない（`--standalone` / 「HTML保存...」なら埋め込むので持ち出し可） |
 | ✗ PDF の保存先自動指定 | 印刷ダイアログ経由になる |
+| ✗ HTML 保存した図の Mermaid ソース復元 | `<svg>` に焼き込むためソースは残らない（実測: 保存後 HTML 内で `flowchart TD` 0 件・`data-mermaid` 0 件）。図の編集は元の `.md` 側で行う |
 
 ---
 
@@ -97,10 +145,10 @@ headless Chrome（`--headless=new --virtual-time-budget=25000`）で `file://` �
 
 | `tools/mdview.cs` | ソース | 参照モード | `--inline` |
 |---|---|---|---|
-| LF（コミット時の状態） | 5,669 B / CR 0 | 4,323 B | 3,342,971 B |
-| CRLF に変換 | 5,817 B / CR 148 | 4,371 B | 3,343,019 B |
+| LF（コミット時の状態） | 18,910 B / CR 0 | 4,323 B | 3,342,971 B |
+| CRLF に変換 | 19,445 B / CR 535 | 4,371 B | 3,343,019 B |
 
-テンプレ 48 行ぶん **HTML が 48 B 増える**。このリポジトリは `core.autocrlf=true` で `.gitattributes` を置いていなかったため、そのままだと clone 先が CRLF になり上の実測値が再現しない。`.gitattributes` で固定した:
+テンプレ 48 行ぶん **HTML が 48 B 増える**（2026-12-06 に `--standalone` 追加後のソースで再実測。増分は 48 B のまま）。このリポジトリは `core.autocrlf=true` で `.gitattributes` を置いていなかったため、そのままだと clone 先が CRLF になり上の実測値が再現しない。`.gitattributes` で固定した:
 
 ```
 tools/mdview.cs text eol=lf
@@ -110,7 +158,7 @@ tools/mdview.cs text eol=lf
 （2 行目は `.gitattributes` 自体が CRLF 化して警告が出るのを防ぐため）
 
 - `git check-attr text eol -- tools/mdview.cs` → `text: set` / `eol: lf`
-- クリーンチェックアウト（`git checkout-index -a -f --prefix=<temp>/`）で `tools/mdview.cs` は **CR=0・5,669 B・sha256 `871f2cd38e6920da196a18a9c95a3b07049fba1493fa271b8e80fa15da7f283f`** が作業コピーと一致
+- クリーンチェックアウト（`git checkout-index -a -f --prefix=<temp>/`）で `tools/mdview.cs` は **CR=0・sha256 が作業コピーと一致**（2026-12-06 時点の sha256: `42b346cb54f9062d2f54cd46dc571f398b797a2f3ff18c7762684e59927dedb0`）
 - negative control（規則の対象外）は CRLF 化を確認: `.gitignore` CR=27 / `doc/viewer-development-guide.md` CR=108
 
 ---
@@ -129,13 +177,13 @@ dotnet build MarkdownViewerDev.sln -c Debug
 dotnet run --project MarkdownViewer -c Debug
 ```
 
-ユーザーが使う実行 exe は **`release\MarkdownViewer.exe`**（単一ファイル・自己完結）。git に載るのは **`release\MarkdownViewer-win-x64.zip`**（60,380,973 B / 57.6 MiB、解凍すると 144,690,482 B の exe が 1 個）。素の exe は GitHub の 1 ファイル 100 MiB 制限（138.0 MiB ある）を超えるため git 除外です。再生成は次のとおり。
+ユーザーが使う実行 exe は **`release\MarkdownViewer.exe`**（単一ファイル・自己完結）。git に載るのは **`release\MarkdownViewer-win-x64.zip`**（60,382,727 B / 57.6 MiB、解凍すると 144,706,866 B の exe が 1 個）。素の exe は GitHub の 1 ファイル 100 MiB 制限（138.0 MiB ある）を超えるため git 除外です。再生成は次のとおり。
 
 ```bat
 dotnet publish MarkdownViewer/MarkdownViewer.csproj -c Release -o release
 ```
 
-`.md` `.markdown` `.txt` `.mmd` `.mermaid` を、メニュー「ファイル > 開く」、ドラッグ＆ドロップ、`file:///` リンクで開ける。メニュー「ファイル > PDF 保存」は `SaveFileDialog` で選んだパスへ直接書き出す。
+`.md` `.markdown` `.txt` `.mmd` `.mermaid` を、メニュー「ファイル > 開く」、ドラッグ＆ドロップ、`file:///` リンクで開ける。メニュー「ファイル > PDF 保存」「ファイル > HTML保存...」は `SaveFileDialog` で選んだパスへ直接書き出す。
 
 - 使い方: [`doc/viewer-user-manual.md`](doc/viewer-user-manual.md)
 - 開発ガイド: [`doc/viewer-development-guide.md`](doc/viewer-development-guide.md)
@@ -169,7 +217,7 @@ dotnet publish MarkdownViewer/MarkdownViewer.csproj -c Release -o release
 |---|---|---|
 | 07:41 | `dotnet build MarkdownViewerDev.sln -c Debug`（変更前） | ビルド成功 / 警告 0 / エラー 0 / 経過 1.31 s |
 | 07:52 | `dotnet build`（変更後） | ビルド成功 / 警告 0 / エラー 0 / 経過 1.70 s |
-| 07:55 | 探针 .md を HEAD 版と修正版で変換（`git cat-file -p HEAD:tools/mdview.cs` を別ファイルで対照） | 2,783 B → 2,801 B |
+| 07:55 | プローブ用 .md を HEAD 版と修正版で変換（`git cat-file -p HEAD:tools/mdview.cs` を別ファイルで対照） | 2,783 B → 2,801 B |
 | 07:55 | 生タグ 5 種の出現数（before → after） | `<img src=x onerror` **1→0** / `<script>document.title` **1→0** / `<iframe` **1→0** / `<div onclick` **1→0** / `<b>inline</b>` **1→0** |
 | 07:55 | リンク・画像の href/src（before → after） | `href="javascript:` **1→0** / `href="data:` **1→0** / `href="#"` **0→2** / `src="#"` **0→1**（画像も無効化される） / `href="https://example.com/a"` 1→1 / `href="tiny.png"` 1→1 / `href="#section"` 1→1 / `href="mailto:a@example.com"` 1→1 / `src="tiny.png"` 1→1 |
 | 07:55 | エスケープ後の文字列として残る量（before → after） | `&lt;img` **0→1** / `&lt;script&gt;` **0→1** / `&lt;iframe` **0→1** / `&lt;div` **0→1** / `&lt;b&gt;` **0→1** |
@@ -190,6 +238,38 @@ WebView2 のみのハーネス（一時的な検証用で、リポジトリに�
 
 ### この変更で未検証のまま残した点
 
-- WPF アプリ本体の GUI 操作（ドラッグ＆ドロップ、メニュー操作、PDF 保存、ホットリロード）は自動化していない。上記は HTML 生成と WebView2 の挙動まで。
+- WPF アプリ本体の GUI 操作（ドラッグ＆ドロップ、メニュー操作、PDF 保存、ホットリロード）は自動化していない。HTML 保存も `SaveFileDialog` 自体は押していない（後述のハーネスが `ExportCurrentDocumentAsync` までを駆動し、その戻り値を検査している）。
 - Shift-JIS など UTF-8 以外で書かれた `.md` の表示。
 - 大きな `.md`（`NavigateToString` の上限に近づくサイズ）。
+
+---
+
+## 検証記録（HTML 保存の追加、2026-12-06 JST）
+
+時刻はファイルの mtime とコマンド実行時刻の実測。検査スクリプトは 12 項目（`doctype` / `no-script-element` / `no-base-tag` / `png-inlined-as-data-uri` / `remote-image-kept` / `missing-image-kept` / `mermaid-svg-present` / `mermaid-rendered` / `mermaid-paths` / `mermaid-div-present` / `raw-html-escaped` / `no-live-onerror-tag`）を数えて PASS/FAIL する。
+
+| 時刻 | 実施 | 実測 |
+|---|---|---|
+| 16:54:01 | 検査用フィクスチャの参照モード出力（negative control 用） | 3,277 B |
+| 16:56:42 / 17:26 | `HtmlExporter.cs` / `tools/mdview.cs` の最終更新 | 9,861 B / 18,910 B（CR=0・sha256 `42b346cb…`） |
+| 17:16:06 | `MainWindow.xaml.cs` の `ExecuteScriptAsync` デシリアライズ修正 | — |
+| 17:16:14 / 17:25:25 | **アプリ経路**（WebView2 の DOM → `ExportCurrentDocumentAsync`・2 回実行して再現確認） | 両回とも 12,829 B / `inlined=1` `missing=1` `unrendered=0` / 検査 **12 pass 0 fail** |
+| 17:17:00 / 17:26 | **CLI 経路**（`--standalone`・headless Edge） | 両回とも 12,922 B / `svg=1` `inlinedImages=1` `missingImages=1` `unrenderedMermaid=0` / 検査 **12 pass 0 fail** |
+| 17:17 / 17:26 | CLI `--standalone` を `doc/sample-markdown-mermaid.md` で | 両回とも 15,130 B / `svg=1` `inlinedImages=0` `missingImages=0` `unrenderedMermaid=0` |
+| 17:17 | negative control（参照モード出力 3,277 B に同じ検査） | **6 pass / 6 fail**（`no-script-element` 2 件 / `no-base-tag` 1 件 / `png-inlined-as-data-uri` 0 件 / `mermaid-svg-present` 0 / `mermaid-rendered` false / `mermaid-paths` 0） |
+| 17:17 / 17:26 | 既存 2 モードの回帰（`doc/sample-markdown-mermaid.md`・コメント修正の前後で 2 回） | 参照 4,323 B / `--inline` 3,342,971 B — **変更前と同一** |
+| 17:17 / 17:26 | CRLF 対照（`tools/mdview.cs` を CRLF 化して再変換） | ソース 19,445 B / CR=535 → 参照 4,371 B / `--inline` 3,343,019 B（増分 +48 B のまま） |
+| 17:17:50 | `dotnet publish -c Release -o release` | `release\MarkdownViewer.exe` 144,706,866 B |
+| 17:18:21 | 配布 zip の再生成 | `release\MarkdownViewer-win-x64.zip` 60,382,727 B（解凍後 144,706,866 B・1 ファイル） |
+
+### 検証で見つかった実バグ（修正済み）
+
+`MainWindow.WaitForMermaidRenderingAsync` が `ExecuteScriptAsync` の戻り値をそのまま `JsonSerializer.Deserialize<MermaidProgress>` に渡していた。`ExecuteScriptAsync` は戻り値を **JSON の文字列として**返すため、`"{\"total\":1,\"done\":1}"` という二重エンコード済み値になり `JsonException` で落ちていた（`BytePositionInLine: 26`）。一度 `string` にデシリアライズしてからパースするよう修正し、プロパティ名の大文字小文字を無視するオプションを付けた。
+
+このバグは**アプリ経路のハーネスを走らせたときだけ出た**。CLI 経路（headless の `--dump-dom`）は同じロジックを通らないため、CLI 側の検査だけでは検出不可能だった。
+
+### 検証の作り方（再実行する場合）
+
+- アプリ経路: `MainWindow` をリフレクションで駆動する一時的な WinExe ハーネス（リポジトリには含めない）。`new MainWindow()` は WPF のディスパッチループが回り始めてから生成する（`EnsureCoreWebView2Async` はループ開始前だと `InvalidOperationException`）。`NavigateToString` は `NavigationCompleted` を待ち切れないため、**見出しテキストと `typeof window.mermaid` の両方**で描画完了を判定する
+- CLI 経路: `dotnet run "tools\mdview.cs" <in.md> <mermaid.min.js> --standalone --out <out.html>`
+- negative control: 同じ検査スクリプトを**変更前の出力**（参照モードの HTML）に走らせ、FAIL が出ることで検査の検出能力を確認する
